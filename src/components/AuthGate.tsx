@@ -33,7 +33,7 @@ function formatAuthError(userError: {
     case "USERNAME_HAS_INVALID_CHARACTERS":
       return "Utilise uniquement des lettres, chiffres, tirets ou underscores.";
     case "PASSWORD_TOO_SHORT":
-      return `Mot de passe trop court (minimum ${userError.minimumLength ?? 8} caractères).`;
+      return `Mot de passe trop court (minimum ${userError.minimumLength ?? 10} caractères).`;
     case "PASSWORD_TOO_LONG":
       return `Mot de passe trop long (maximum ${userError.maximumLength ?? 128} caractères).`;
     case "PASSWORD_HAS_SURROUNDING_WHITESPACE":
@@ -174,7 +174,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             </label>
             {mode === "signUp" && (
               <span id="password-hint" className="text-xs text-muted">
-                Au moins 8 caractères, évite les mots de passe trop courants.
+                Au moins 10 caractères, évite les mots de passe trop courants.
               </span>
             )}
             <input
@@ -186,7 +186,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               }
               aria-describedby={mode === "signUp" ? "password-hint" : undefined}
               required
-              minLength={8}
+              minLength={10}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={pending}

@@ -16,7 +16,9 @@ export interface SingleSyllableItem {
   tone: MandarinTone;
 }
 
-const CDN_BASE = "https://cdn.jsdelivr.net/gh/hugolpz/audio-cmn@master/64k";
+// Serve directly from GitHub Raw because jsDelivr rejects files when the repo exceeds 50 MB
+const CDN_BASE =
+  "https://raw.githubusercontent.com/hugolpz/audio-cmn/master/64k";
 
 export function getHskAudioUrl(word: string): string {
   return `${CDN_BASE}/hsk/${encodeURIComponent(`cmn-${word}.mp3`)}`;

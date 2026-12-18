@@ -19,16 +19,20 @@ export function useDictReady() {
     let cancelled = false;
     ensureDictsLoaded((nextStage) => {
       if (!cancelled) setStage(nextStage);
-    }).catch((err: unknown) => {
-      if (!cancelled) {
-        setStage("error");
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Impossible de charger les dictionnaires statiques."
-        );
-      }
-    });
+    })
+      .then(() => {
+        if (!cancelled) setStage("ready");
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setStage("error");
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Impossible de charger les dictionnaires statiques."
+          );
+        }
+      });
 
     return () => {
       cancelled = true;

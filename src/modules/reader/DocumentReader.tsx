@@ -1,8 +1,10 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
+import { hasDictEntry } from "@/core/dict-db";
+import { speakChineseText } from "@/core/speech";
 import {
   containsChinese,
   extractSentenceAtOffset,
@@ -10,6 +12,7 @@ import {
   TextToken,
   tokenize,
 } from "@/core/nlp-zh";
+import { CardSourceType, CreateCardDialog } from "./CreateCardDialog";
 import { DictionaryPanel } from "./DictionaryPanel";
 import {
   DocumentItem,
@@ -44,6 +47,7 @@ export function DocumentReader({
   const upsertTerm = useMutation(api.terms.upsertTerm);
   const updateKnownRatio = useMutation(api.documents.updateKnownRatio);
   const updateSharing = useMutation(api.documents.updateSharing);
+  const minedWords = useQuery(api.srs.listMinedWords);
 
   const [activeTokenId, setActiveTokenId] = useState<number | null>(null);
   const [customSelection, setCustomSelection] = useState<{
@@ -55,12 +59,26 @@ export function DocumentReader({
     string | null
   >(null);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [cardDialogOpen, setCardDialogOpen] = useState(false);
   const [fontSizePx, setFontSizePx] = useState(24);
   const [highlightSentence, setHighlightSentence] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const minedModesByWord = useMemo(() => {
+    const map = new Map<string, Array<"reading" | "listening">>();
+    if (!minedWords) return map;
+    for (const item of minedWords) {
+      map.set(item.word, item.modes);
+    }
+    return map;
+  }, [minedWords]);
+
+  const cardSourceType: CardSourceType =
+    doc.type === "text" ? "reader" : doc.type;
+
   const lastRatioSavedRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const tokenButtonsRef = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -83,7 +101,7 @@ export function DocumentReader({
   }, [terms]);
 
   const tokens = useMemo(
-    () => tokenize(doc.content, customWordsSet),
+    () => tokenize(doc.content, customWordsSet, hasDictEntry),
     [doc.content, customWordsSet]
   );
 
@@ -177,15 +195,14 @@ export function DocumentReader({
 
   const speakChinese = useCallback(
     (text: string) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        showToast("Synthèse vocale indisponible sur ce navigateur.");
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "zh-CN";
-      utterance.rate = 0.9;
-      window.speechSynthesis.speak(utterance);
+      void speakChineseText(text, {
+        allowNativeWordLookup: true,
+        rate: 0.9,
+      }).then((res) => {
+        if (!res.ok && res.message) {
+          showToast(res.message);
+        }
+      });
     },
     [showToast]
   );
@@ -211,11 +228,18 @@ export function DocumentReader({
   );
 
   const handleTokenClick = useCallback(
-    (token: TextToken, shiftKey: boolean) => {
+    (
+      token: TextToken,
+      mergeModifier: boolean,
+      event: React.MouseEvent<HTMLButtonElement>
+    ) => {
+      if (mergeModifier) {
+        event.preventDefault();
+      }
       setInspectorWordOverride(null);
       setMobileSheetOpen(true);
 
-      if (shiftKey && activeToken) {
+      if (mergeModifier && activeToken) {
         const start = Math.min(activeToken.start, token.start);
         const end = Math.max(activeToken.end, token.end);
         const merged = doc.content.slice(start, end).replace(/\s+/g, "");
@@ -257,9 +281,79 @@ export function DocumentReader({
     );
   }, [showToast]);
 
-  // PC Keyboard Shortcuts: Left/Right, 0-5, -, s, a, x, Escape
+  const focusToken = useCallback((tokenId: number) => {
+    setActiveTokenId(tokenId);
+    const btn = tokenButtonsRef.current.get(tokenId);
+    if (btn) {
+      btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, []);
+
+  const findVerticalTokenId = useCallback(
+    (direction: "up" | "down"): number | null => {
+      if (chineseTokens.length === 0) return null;
+      if (activeTokenId === null) {
+        return direction === "down"
+          ? chineseTokens[0].id
+          : chineseTokens[chineseTokens.length - 1].id;
+      }
+
+      const currentBtn = tokenButtonsRef.current.get(activeTokenId);
+      if (!currentBtn) return null;
+
+      const currentRect = currentBtn.getBoundingClientRect();
+      const currentCenterX = currentRect.left + currentRect.width / 2;
+      const currentTop = currentRect.top;
+      const lineThresholdPx = Math.max(8, currentRect.height * 0.45);
+
+      const candidates: Array<{
+        id: number;
+        dy: number;
+        dx: number;
+      }> = [];
+
+      for (const tok of chineseTokens) {
+        if (tok.id === activeTokenId) continue;
+        const btn = tokenButtonsRef.current.get(tok.id);
+        if (!btn) continue;
+        const rect = btn.getBoundingClientRect();
+        const dy =
+          direction === "down"
+            ? rect.top - currentTop
+            : currentTop - rect.top;
+        if (dy > lineThresholdPx) {
+          const centerX = rect.left + rect.width / 2;
+          candidates.push({
+            id: tok.id,
+            dy,
+            dx: Math.abs(centerX - currentCenterX),
+          });
+        }
+      }
+
+      if (candidates.length === 0) return null;
+
+      // Pick the visually closest row first, then closest horizontal center on that row
+      const minDy = Math.min(...candidates.map((c) => c.dy));
+      const sameRowTolerance = Math.max(10, currentRect.height * 0.5);
+      const nearestRow = candidates.filter(
+        (c) => c.dy - minDy <= sameRowTolerance
+      );
+      nearestRow.sort((a, b) => a.dx - b.dx);
+      return nearestRow[0]?.id ?? null;
+    },
+    [chineseTokens, activeTokenId]
+  );
+
+  const handleOpenCreateCard = useCallback(() => {
+    if (!selectedWord) return;
+    setCardDialogOpen(true);
+  }, [selectedWord]);
+
+  // PC Keyboard Shortcuts: Left/Right/Up/Down, 0-5, -, s, a, x, Escape
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (cardDialogOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -287,7 +381,22 @@ export function DocumentReader({
             : currentIdx <= 0
               ? 0
               : currentIdx - 1;
-        setActiveTokenId(chineseTokens[nextIdx].id);
+        focusToken(chineseTokens[nextIdx].id);
+        return;
+      }
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (chineseTokens.length === 0) return;
+        e.preventDefault();
+        setCustomSelection(null);
+        setInspectorWordOverride(null);
+
+        const nextId = findVerticalTokenId(
+          e.key === "ArrowDown" ? "down" : "up"
+        );
+        if (nextId !== null) {
+          focusToken(nextId);
+        }
         return;
       }
 
@@ -325,9 +434,7 @@ export function DocumentReader({
       if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
         if (selectedWord) {
           e.preventDefault();
-          showToast(
-            `Création de carte SRS pour « ${selectedWord} » disponible au Sprint 2.`
-          );
+          setCardDialogOpen(true);
         }
         return;
       }
@@ -350,10 +457,13 @@ export function DocumentReader({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    cardDialogOpen,
     chineseTokens,
     activeTokenId,
     selectedWord,
     activeSentence,
+    focusToken,
+    findVerticalTokenId,
     handleSetStatus,
     speakChinese,
     handleTriggerXRay,
@@ -528,8 +638,17 @@ export function DocumentReader({
                     return (
                       <button
                         key={tok.id}
+                        ref={(el) => {
+                          if (el) {
+                            tokenButtonsRef.current.set(tok.id, el);
+                          } else {
+                            tokenButtonsRef.current.delete(tok.id);
+                          }
+                        }}
                         type="button"
-                        onClick={(e) => handleTokenClick(tok, e.shiftKey)}
+                        onClick={(e) =>
+                          handleTokenClick(tok, e.ctrlKey || e.metaKey, e)
+                        }
                         className={`mx-[1px] inline rounded-md px-0.5 transition-colors cursor-pointer ${
                           STATUS_META[status].tokenClass
                         } ${
@@ -551,8 +670,9 @@ export function DocumentReader({
           <footer className="mt-10 hidden border-t border-border pt-4 text-xs text-muted lg:flex lg:flex-wrap lg:items-center lg:gap-x-4 lg:gap-y-1">
             <span>
               <kbd className="rounded border border-border px-1">←</kbd>{" "}
-              <kbd className="rounded border border-border px-1">→</kbd> mot
-              suivant
+              <kbd className="rounded border border-border px-1">→</kbd>{" "}
+              <kbd className="rounded border border-border px-1">↑</kbd>{" "}
+              <kbd className="rounded border border-border px-1">↓</kbd> naviguer
             </span>
             <span>
               <kbd className="rounded border border-border px-1">0</kbd>–
@@ -562,6 +682,9 @@ export function DocumentReader({
               <kbd className="rounded border border-border px-1">-</kbd> ignorer
             </span>
             <span>
+              <kbd className="rounded border border-border px-1">s</kbd> carte SRS
+            </span>
+            <span>
               <kbd className="rounded border border-border px-1">a</kbd> audio
             </span>
             <span>
@@ -569,7 +692,7 @@ export function DocumentReader({
             </span>
             <span>
               <kbd className="rounded border border-border px-1">
-                Shift+Clic
+                Ctrl+Clic
               </kbd>{" "}
               ou surligner → fusionner un mot
             </span>
@@ -582,15 +705,20 @@ export function DocumentReader({
           className="hidden border-l border-border bg-surface lg:block lg:sticky lg:top-[57px] lg:h-[calc(100dvh-57px)]"
         >
           <DictionaryPanel
+            key={selectedWord ?? "empty"}
             word={selectedWord}
             sentenceContext={activeSentence}
             termsByWord={termsByWord}
             allTerms={terms}
             toneColorsEnabled={toneColorsEnabled}
+            minedModes={
+              selectedWord ? (minedModesByWord.get(selectedWord) ?? []) : []
+            }
             onSetStatus={handleSetStatus}
             onSelectWord={(nextWord) => setInspectorWordOverride(nextWord)}
             onSpeak={speakChinese}
             onTriggerXRay={handleTriggerXRay}
+            onOpenCreateCard={handleOpenCreateCard}
           />
         </aside>
       </div>
@@ -610,20 +738,39 @@ export function DocumentReader({
             <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-border" />
             <div className="min-h-0 flex-1 overflow-hidden">
               <DictionaryPanel
+                key={selectedWord}
                 word={selectedWord}
                 sentenceContext={activeSentence}
                 termsByWord={termsByWord}
                 allTerms={terms}
                 toneColorsEnabled={toneColorsEnabled}
+                minedModes={minedModesByWord.get(selectedWord) ?? []}
                 onSetStatus={handleSetStatus}
                 onSelectWord={(nextWord) => setInspectorWordOverride(nextWord)}
                 onSpeak={speakChinese}
                 onTriggerXRay={handleTriggerXRay}
+                onOpenCreateCard={handleOpenCreateCard}
                 onCloseMobile={() => setMobileSheetOpen(false)}
               />
             </div>
           </aside>
         </div>
+      )}
+
+      {/* SRS Card Creation Modal */}
+      {selectedWord && (
+        <CreateCardDialog
+          key={`${selectedWord}-${cardDialogOpen ? "open" : "closed"}`}
+          open={cardDialogOpen}
+          word={selectedWord}
+          initialSentence={activeSentence || selectedWord}
+          sourceType={cardSourceType}
+          sourceDocId={doc._id}
+          existingModes={minedModesByWord.get(selectedWord) ?? []}
+          toneColorsEnabled={toneColorsEnabled}
+          onClose={() => setCardDialogOpen(false)}
+          onCreated={showToast}
+        />
       )}
 
       {/* Toast feedback */}

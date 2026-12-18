@@ -122,8 +122,8 @@ export function ReaderWorkspace() {
             : "Synchronisation de ta bibliothèque…"}
         </p>
         <p className="text-xs text-muted">
-          121 789 entrées CC-CEDICT + SUBTLEX-CH + Make Me a Hanzi en local (0
-          coût Convex)
+          Dictionnaire CC-CEDICT + Kaikki + SUBTLEX-CH + Make Me a Hanzi en
+          local (0 coût Convex)
         </p>
       </div>
     );

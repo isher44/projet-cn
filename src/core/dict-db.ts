@@ -1,4 +1,4 @@
-export const DICT_VERSION = "2026.01-v1";
+export const DICT_VERSION = "2026.02-v5";
 
 export interface DictReading {
   pinyinNumbered: string;
@@ -10,6 +10,10 @@ export interface DictEntry {
   readings: DictReading[];
   freqRank?: number;
   hskLevel?: number;
+  /** Part-of-speech tags merged from Kaikki/Wiktionary */
+  pos?: string[];
+  /** Supplemental concise English glosses from Kaikki/Wiktionary */
+  kaikkiDefs?: string[];
 }
 
 export interface HanziEtymology {
@@ -46,6 +50,8 @@ interface RawDictFile {
       r: Array<[string, string[]]>;
       f?: number;
       h?: number;
+      p?: string[];
+      k?: string[];
     }
   >;
 }
@@ -80,16 +86,37 @@ interface CachedBlob<T> {
   data: T;
 }
 
+export type DictLoadStage = "opening" | "fetching" | "indexing" | "ready";
+
 let dictData: RawDictFile | null = null;
 let hanziData: RawHanziFile | null = null;
 let componentIndex: Map<string, string[]> | null = null;
 let loadPromise: Promise<void> | null = null;
+let currentStage: DictLoadStage = "opening";
+const stageListeners = new Set<(stage: DictLoadStage) => void>();
+
+function emitStage(stage: DictLoadStage): void {
+  currentStage = stage;
+  for (const listener of stageListeners) {
+    listener(stage);
+  }
+}
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || !("indexedDB" in window)) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(db);
+    };
+
+    const timer = window.setTimeout(() => finish(null), 3000);
+
     try {
       const request = window.indexedDB.open(IDB_NAME, IDB_VERSION);
       request.onupgradeneeded = () => {
@@ -98,10 +125,11 @@ function openDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(IDB_STORE, { keyPath: "key" });
         }
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
+      request.onsuccess = () => finish(request.result);
+      request.onerror = () => finish(null);
+      request.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -116,6 +144,7 @@ function readFromIdb<T>(
       const req = tx.objectStore(IDB_STORE).get(key);
       req.onsuccess = () => resolve((req.result as CachedBlob<T>) ?? null);
       req.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
     } catch {
       resolve(null);
     }
@@ -132,6 +161,7 @@ function writeToIdb<T>(
       tx.objectStore(IDB_STORE).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -145,21 +175,26 @@ async function fetchOrLoadCached<T extends { version: string }>(
 ): Promise<T> {
   if (db) {
     const cached = await readFromIdb<T>(db, cacheKey);
-    if (cached && cached.version === DICT_VERSION && cached.data) {
+    if (
+      cached &&
+      cached.version === DICT_VERSION &&
+      cached.data?.version === DICT_VERSION
+    ) {
       return cached.data;
     }
   }
 
-  const res = await fetch(url);
+  const versionedUrl = `${url}?v=${encodeURIComponent(DICT_VERSION)}`;
+  const res = await fetch(versionedUrl, { cache: "no-cache" });
   if (!res.ok) {
-    throw new Error(`Failed to fetch ${url}: ${res.status}`);
+    throw new Error(`Failed to fetch ${versionedUrl}: ${res.status}`);
   }
   const data = (await res.json()) as T;
 
   if (db) {
     await writeToIdb(db, {
       key: cacheKey,
-      version: DICT_VERSION,
+      version: data.version || DICT_VERSION,
       data,
     });
   }
@@ -210,34 +245,80 @@ export function isDictsLoaded(): boolean {
 }
 
 export function ensureDictsLoaded(
-  onStage?: (stage: "opening" | "fetching" | "indexing" | "ready") => void
+  onStage?: (stage: DictLoadStage) => void
 ): Promise<void> {
   if (isDictsLoaded()) {
     onStage?.("ready");
     return Promise.resolve();
   }
-  if (loadPromise) return loadPromise;
 
-  loadPromise = (async () => {
-    onStage?.("opening");
-    const db = await openDb();
-    onStage?.("fetching");
-    const [loadedDict, loadedHanzi] = await Promise.all([
-      fetchOrLoadCached<RawDictFile>(db, "dict-zh", "/data/dict-zh.json"),
-      fetchOrLoadCached<RawHanziFile>(db, "hanzi-meta", "/data/hanzi-meta.json"),
-    ]);
+  if (onStage) {
+    stageListeners.add(onStage);
+    if (loadPromise) {
+      onStage(currentStage);
+    }
+  }
 
-    onStage?.("indexing");
-    dictData = loadedDict;
-    hanziData = loadedHanzi;
-    componentIndex = buildInvertedComponentIndex(loadedHanzi, loadedDict);
-    onStage?.("ready");
-  })().catch((err) => {
-    loadPromise = null;
-    throw err;
+  if (!loadPromise) {
+    loadPromise = (async () => {
+      emitStage("opening");
+      const db = await openDb();
+      emitStage("fetching");
+      const [loadedDict, loadedHanzi] = await Promise.all([
+        fetchOrLoadCached<RawDictFile>(db, "dict-zh", "/data/dict-zh.json"),
+        fetchOrLoadCached<RawHanziFile>(
+          db,
+          "hanzi-meta",
+          "/data/hanzi-meta.json"
+        ),
+      ]);
+
+      emitStage("indexing");
+      dictData = loadedDict;
+      hanziData = loadedHanzi;
+      componentIndex = buildInvertedComponentIndex(loadedHanzi, loadedDict);
+      emitStage("ready");
+    })().catch((err) => {
+      loadPromise = null;
+      throw err;
+    });
+  }
+
+  if (!onStage) return loadPromise;
+
+  return loadPromise.finally(() => {
+    stageListeners.delete(onStage);
   });
+}
 
-  return loadPromise;
+export function hasDictEntry(word: string): boolean {
+  return Boolean(dictData && dictData.entries[word]);
+}
+
+/**
+ * Split a multi-character Chinese string into dictionary sub-words using
+ * greedy forward longest-match against CC-CEDICT.
+ */
+export function decomposeIntoDictWords(word: string): string[] {
+  const chars = Array.from(word);
+  if (chars.length <= 1 || !dictData) return [word];
+
+  const result: string[] = [];
+  let i = 0;
+  while (i < chars.length) {
+    let matchedLen = 1;
+    const maxLen = Math.min(chars.length - i, 8);
+    for (let len = maxLen; len >= 2; len--) {
+      const candidate = chars.slice(i, i + len).join("");
+      if (dictData.entries[candidate]) {
+        matchedLen = len;
+        break;
+      }
+    }
+    result.push(chars.slice(i, i + matchedLen).join(""));
+    i += matchedLen;
+  }
+  return result;
 }
 
 export function lookup(word: string): DictEntry | null {
@@ -253,6 +334,8 @@ export function lookup(word: string): DictEntry | null {
     })),
     freqRank: raw.f,
     hskLevel: raw.h,
+    pos: raw.p,
+    kaikkiDefs: raw.k,
   };
 }
 

@@ -70,10 +70,11 @@ export default defineSchema({
     sourceDocId: v.optional(v.id("documents")),
     audioStorageId: v.optional(v.id("_storage")),
 
-    // Scheduler state (ts-fsrs compatible)
-    schedulerName: v.string(), // "fsrs"
+    // Scheduler state (ts-fsrs compatible, FSRS-7 dual-trace)
+    schedulerName: v.string(), // "fsrs-7"
     due: v.number(),
     stability: v.number(),
+    stabilityFast: v.optional(v.number()),
     difficulty: v.number(),
     elapsedDays: v.number(),
     scheduledDays: v.number(),
@@ -81,6 +82,7 @@ export default defineSchema({
     lapses: v.number(),
     state: v.number(), // 0: New, 1: Learning, 2: Review, 3: Relearning
     lastReview: v.optional(v.number()),
+    learningStep: v.optional(v.number()),
   })
     .index("by_user_due", ["userId", "due"])
     .index("by_user_term", ["userId", "termId"]),

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  decomposeIntoDictWords,
   formatFreqBadge,
   lookup,
   lookupChar,
@@ -20,6 +21,7 @@ import {
   GitBranch,
   Layers,
   Network,
+  Plus,
   Sparkles,
   Volume2,
   X,
@@ -31,6 +33,7 @@ interface DictionaryPanelProps {
   termsByWord: Map<string, TermDoc>;
   allTerms: TermDoc[];
   toneColorsEnabled: boolean;
+  minedModes?: Array<"reading" | "listening">;
   onSetStatus: (
     word: string,
     status: TermStatus,
@@ -39,6 +42,7 @@ interface DictionaryPanelProps {
   onSelectWord: (word: string) => void;
   onSpeak: (text: string) => void;
   onTriggerXRay: () => void;
+  onOpenCreateCard?: () => void;
   onCloseMobile?: () => void;
 }
 
@@ -50,10 +54,12 @@ export function DictionaryPanel({
   termsByWord,
   allTerms,
   toneColorsEnabled,
+  minedModes = [],
   onSetStatus,
   onSelectWord,
   onSpeak,
   onTriggerXRay,
+  onOpenCreateCard,
   onCloseMobile,
 }: DictionaryPanelProps) {
   const [selectedCharIndex, setSelectedCharIndex] = useState(0);
@@ -67,6 +73,12 @@ export function DictionaryPanel({
   const currentStatus: TermStatus = toTermStatus(term?.status);
 
   const dictEntry = useMemo(() => (word ? lookup(word) : null), [word]);
+  const subWordEntries = useMemo(() => {
+    if (!word || dictEntry || Array.from(word).length < 2) return [];
+    return decomposeIntoDictWords(word)
+      .map((part) => ({ part, entry: lookup(part) }))
+      .filter((item) => item.entry !== null);
+  }, [word, dictEntry]);
   const freqBadge = useMemo(() => formatFreqBadge(dictEntry), [dictEntry]);
 
   const pinyinInfo = useMemo(() => {
@@ -195,11 +207,13 @@ export function DictionaryPanel({
         </p>
         <p className="mt-1 max-w-xs text-xs leading-relaxed">
           Raccourcis PC : <kbd className="rounded border border-border px-1">←</kbd>{" "}
-          <kbd className="rounded border border-border px-1">→</kbd> naviguer ·{" "}
+          <kbd className="rounded border border-border px-1">→</kbd>{" "}
+          <kbd className="rounded border border-border px-1">↑</kbd>{" "}
+          <kbd className="rounded border border-border px-1">↓</kbd> naviguer ·{" "}
           <kbd className="rounded border border-border px-1">0</kbd>–
           <kbd className="rounded border border-border px-1">5</kbd> statut ·{" "}
           <kbd className="rounded border border-border px-1">a</kbd> audio ·{" "}
-          <kbd className="rounded border border-border px-1">Shift+Clic</kbd>{" "}
+          <kbd className="rounded border border-border px-1">Ctrl+Clic</kbd>{" "}
           fusionner plusieurs mots
         </p>
       </div>
@@ -241,6 +255,14 @@ export function DictionaryPanel({
                   {freqBadge.hskLabel}
                 </span>
               )}
+              {dictEntry?.pos?.map((posTag) => (
+                <span
+                  key={posTag}
+                  className="rounded-md bg-surface-muted px-2 py-0.5 font-medium text-muted"
+                >
+                  {posTag}
+                </span>
+              ))}
               {isPolyphone && (
                 <button
                   type="button"
@@ -369,6 +391,35 @@ export function DictionaryPanel({
             );
           })}
         </div>
+
+        {/* Mine SRS card action */}
+        {onOpenCreateCard && (
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onOpenCreateCard}
+              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 text-xs font-semibold text-sky-800 transition hover:bg-sky-500/20 dark:text-sky-200"
+              title="Créer une carte SRS avec la phrase en contexte (raccourci s)"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>Créer carte SRS</span>
+              <kbd className="hidden rounded border border-sky-500/30 px-1 text-[10px] font-normal sm:inline">
+                s
+              </kbd>
+            </button>
+            {minedModes.length > 0 && (
+              <span
+                className="shrink-0 rounded-md bg-emerald-500/12 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                title="Cartes SRS déjà créées pour ce mot"
+              >
+                ✓{" "}
+                {minedModes
+                  .map((m) => (m === "reading" ? "Lect." : "Écoute"))
+                  .join("+")}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Scrollable body */}
@@ -380,31 +431,138 @@ export function DictionaryPanel({
           </h3>
           {dictEntry ? (
             <div className="space-y-2.5">
-              {dictEntry.readings.map((reading, rIdx) => {
-                const syls = parseNumberedPinyin(reading.pinyinNumbered);
-                return (
-                  <div
-                    key={`${reading.pinyinNumbered}-${rIdx}`}
-                    className="rounded-lg border border-border bg-surface-muted/60 p-2.5"
-                  >
-                    <div className="mb-1 flex flex-wrap gap-1 text-xs font-semibold">
-                      {syls.map((s, i) => (
-                        <span
-                          key={`${s.syllable}-${i}`}
-                          className={
-                            toneColorsEnabled ? toneClassName(s.tone) : ""
-                          }
-                        >
-                          {s.syllable}
-                        </span>
-                      ))}
+              {dictEntry.readings.length === 1 &&
+              dictEntry.kaikkiDefs &&
+              dictEntry.kaikkiDefs.length > 0 ? (
+                <>
+                  {/* Single-reading word with Kaikki glosses: Wiktionary as clean primary block */}
+                  <div className="rounded-lg border border-border bg-surface-muted/60 p-2.5">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1 text-xs font-semibold">
+                        {parseMarkedPinyin(
+                          dictEntry.readings[0].pinyinNumbered
+                        ).map((s, i) => (
+                          <span
+                            key={`${s.syllable}-${i}`}
+                            className={
+                              toneColorsEnabled ? toneClassName(s.tone) : ""
+                            }
+                          >
+                            {s.syllable}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="text-[10px] font-medium uppercase tracking-wider text-muted">
+                        Wiktionary
+                      </span>
                     </div>
                     <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-foreground">
-                      {reading.definitions.map((def, dIdx) => (
-                        <li key={dIdx}>{def}</li>
+                      {dictEntry.kaikkiDefs.map((def, kIdx) => (
+                        <li key={kIdx}>{def}</li>
                       ))}
                     </ul>
                   </div>
+
+                  {/* CC-CEDICT collapsed by default (classifiers, alternative phrasings) */}
+                  <details className="group rounded-lg border border-border/70 bg-background px-2.5 py-2 text-xs">
+                    <summary className="cursor-pointer select-none font-medium text-muted hover:text-foreground">
+                      Voir CC-CEDICT ({dictEntry.readings[0].definitions.length})
+                    </summary>
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-4 leading-relaxed text-foreground/90">
+                      {dictEntry.readings[0].definitions.map((def, dIdx) => (
+                        <li key={dIdx}>{def}</li>
+                      ))}
+                    </ul>
+                  </details>
+                </>
+              ) : (
+                <>
+                  {/* Polyphones or words without Kaikki: CC-CEDICT grouped by Pinyin reading */}
+                  {dictEntry.readings.map((reading, rIdx) => {
+                    const syls = parseMarkedPinyin(reading.pinyinNumbered);
+                    return (
+                      <div
+                        key={`${reading.pinyinNumbered}-${rIdx}`}
+                        className="rounded-lg border border-border bg-surface-muted/60 p-2.5"
+                      >
+                        <div className="mb-1 flex flex-wrap gap-1 text-xs font-semibold">
+                          {syls.map((s, i) => (
+                            <span
+                              key={`${s.syllable}-${i}`}
+                              className={
+                                toneColorsEnabled ? toneClassName(s.tone) : ""
+                              }
+                            >
+                              {s.syllable}
+                            </span>
+                          ))}
+                        </div>
+                        <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-foreground">
+                          {reading.definitions.map((def, dIdx) => (
+                            <li key={dIdx}>{def}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })}
+
+                  {/* Non-redundant Kaikki additions collapsed under <details> for polyphones */}
+                  {dictEntry.kaikkiDefs && dictEntry.kaikkiDefs.length > 0 && (
+                    <details className="group rounded-lg border border-border/70 bg-background px-2.5 py-2 text-xs">
+                      <summary className="cursor-pointer select-none font-medium text-muted hover:text-foreground">
+                        Voir Wiktionary ({dictEntry.kaikkiDefs.length})
+                      </summary>
+                      <ul className="mt-1.5 list-disc space-y-0.5 pl-4 leading-relaxed text-foreground/90">
+                        {dictEntry.kaikkiDefs.map((def, kIdx) => (
+                          <li key={kIdx}>{def}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
+              )}
+            </div>
+          ) : subWordEntries.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs text-muted">
+                Pas d&apos;entrée exacte pour « {word} » — découpage par
+                sous-mots CC-CEDICT :
+              </p>
+              {subWordEntries.map(({ part, entry }, idx) => {
+                const reading = entry?.readings[0];
+                const syls = reading
+                  ? parseNumberedPinyin(reading.pinyinNumbered)
+                  : [];
+                return (
+                  <button
+                    key={`${part}-${idx}`}
+                    type="button"
+                    onClick={() => onSelectWord(part)}
+                    className="block w-full rounded-lg border border-border bg-surface-muted/60 p-2.5 text-left transition hover:border-sky-400"
+                  >
+                    <div className="mb-0.5 flex items-baseline gap-2">
+                      <span className="zh-text text-base font-bold text-foreground">
+                        {part}
+                      </span>
+                      <span className="flex flex-wrap gap-1 text-xs font-semibold">
+                        {syls.map((s, i) => (
+                          <span
+                            key={`${s.syllable}-${i}`}
+                            className={
+                              toneColorsEnabled ? toneClassName(s.tone) : ""
+                            }
+                          >
+                            {s.syllable}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                    {reading && (
+                      <p className="text-xs leading-relaxed text-muted">
+                        {reading.definitions.slice(0, 3).join("; ")}
+                      </p>
+                    )}
+                  </button>
                 );
               })}
             </div>

@@ -92,3 +92,12 @@ body {
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
+
+/* Prevent underlying page scrolling while a native modal <dialog> is open */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

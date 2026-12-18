@@ -29,9 +29,27 @@ Application web/mobile (PWA) personnelle d'apprentissage du chinois mandarin sim
 - `npm run build` : vérifie le build de production Next.js.
 
 ## État actuel & décisions techniques (reprise de contexte)
-- **Avancement :** Sprint 1 terminé (`src/core/dict-db.ts`, `src/core/nlp-zh.ts`, `src/modules/reader/`, `src/modules/tone-trainer/`, `scripts/build-dicts.ts`, dictionnaires `public/data/*.json` générés). Prochaine étape : tests manuels Sprint 1, puis Sprint 2 (moteur SRS `ts-fsrs` derrière `IScheduler` + fusion Kaikki).
-- **Authentification :** `@convex-dev/auth` v2 (architecture composants dans `convex/convex.config.ts` : `auth`, `authUsername`, `authPassword`) en mode **identifiant + mot de passe** (zéro service email/tiers). Toujours dériver `userId` côté serveur via `getAuthUserId(ctx)` (jamais envoyé par le client).
-- **Schéma Convex :** table `users` (propriété de l'app) + les 6 tables de `PROJECT_SPEC.md` avec validateurs stricts `v.union(v.literal(...))`.
+- **Avancement :** Sprint 1 validé manuellement + Sprint 2 implémenté (`src/core/scheduler/` avec `IScheduler` + `FsrsScheduler` FSRS-7 *dual-trace* synchrone sur `ts-fsrs` v6, `convex/srs.ts` avec logging append-only `reviewLogs` + sync auto `terms.status`, mining de cartes depuis le lecteur via `CreateCardDialog` + raccourci `s`, module SRS mobile-first `/srs`, et fusion Kaikki.org dédupliquée par sous-gloses dans `scripts/build-dicts.ts` → `dict-zh.json` `2026.02-v5` à 4,38 Mo gzippé). Prochaine étape : tests manuels Sprint 2, puis Sprint 3 (AI Studio $i+1$, Karaoké TTS Azure & Sentence X-Ray).
+- **Authentification :** `@convex-dev/auth` v2 (architecture composants dans `convex/convex.config.ts` : `auth`, `authUsername`, `authPassword`) en mode **identifiant + mot de passe** (10 caractères min par défaut, zéro service email/tiers). Toujours dériver `userId` côté serveur via `getAuthUserId(ctx)` (jamais envoyé par le client).
+- **Schéma Convex :** table `users` (propriété de l'app) + les 6 tables de `PROJECT_SPEC.md` avec validateurs stricts `v.union(v.literal(...))` (`cards` inclut `stabilityFast?: number` et `learningStep?: number` pour FSRS-7).
 - **Next.js 16 / React 19 :** `ConvexReactClient` instancié au scope module (`src/components/ConvexClientProvider.tsx`), `cacheComponents` désactivé dans `next.config.ts`, `convex/_generated/**` ignoré dans `eslint.config.mjs`.
-- **Audio Tone Trainer :** servi depuis le CDN jsDelivr sur `hugolpz/audio-cmn` (48 mots HSK + 32 syllabes vérifiés, aucun MP3 commité dans le repo).
-- **Fichiers locaux ignorés par Git :** `.env.local` (pointe actuellement vers Convex local `http://127.0.0.1:3210`) et `.cache/` (archives brutes téléchargées par `build:dicts`).
+- **Audio Tone Trainer :** servi depuis `raw.githubusercontent.com/hugolpz/audio-cmn/master/64k` (80/80 fichiers vérifiés `200 OK`, jsDelivr ayant une limite de 50 Mo qui renvoyait 403 sur 5 fichiers).
+- **Fichiers locaux ignorés par Git :** `.env.local` (pointe actuellement vers Convex local `http://127.0.0.1:3210`) et `.cache/` (archives brutes téléchargées par `build:dicts`, incluant `kaikki-chinese.jsonl.gz`).
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

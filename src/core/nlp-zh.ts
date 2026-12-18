@@ -246,11 +246,46 @@ export function analyzePinyin(
 }
 
 /**
+ * Refine an Intl.Segmenter Chinese token when it isn't in the dictionary
+ * (e.g. "今天是" -> ["今天", "是"], "很好" -> ["很", "好"], "都在" -> ["都", "在"]).
+ */
+function refineChineseSegment(
+  segment: string,
+  hasDictEntry?: (word: string) => boolean
+): string[] {
+  if (!hasDictEntry) return [segment];
+  const chars = Array.from(segment);
+  if (chars.length <= 1 || hasDictEntry(segment)) return [segment];
+
+  const parts: string[] = [];
+  let i = 0;
+  while (i < chars.length) {
+    let matchedLen = 1;
+    const maxLen = Math.min(chars.length - i, 8);
+    for (let len = maxLen; len >= 2; len--) {
+      const candidate = chars.slice(i, i + len).join("");
+      if (hasDictEntry(candidate)) {
+        matchedLen = len;
+        break;
+      }
+    }
+    parts.push(chars.slice(i, i + matchedLen).join(""));
+    i += matchedLen;
+  }
+  return parts;
+}
+
+/**
  * Segment Simplified Chinese text into clickable tokens using Intl.Segmenter,
  * while prioritizing user-saved multi-character terms (longest-match override)
- * so manually merged expressions like "不好意思" stay intact across all texts.
+ * and refining unknown ICU chunks (e.g. "很好", "都在", "今天是") into
+ * dictionary-backed words when `hasDictEntry` is provided.
  */
-export function tokenize(text: string, customWords?: Set<string>): TextToken[] {
+export function tokenize(
+  text: string,
+  customWords?: Set<string>,
+  hasDictEntry?: (word: string) => boolean
+): TextToken[] {
   const tokens: TextToken[] = [];
   let tokenId = 0;
 
@@ -267,11 +302,43 @@ export function tokenize(text: string, customWords?: Set<string>): TextToken[] {
     }
   }
 
+  const pushSegmentedChunk = (chunkText: string, baseOffset: number) => {
+    const segmenter = getSegmenter();
+    for (const seg of segmenter.segment(chunkText)) {
+      const isZh = containsChinese(seg.segment);
+      if (!isZh) {
+        tokens.push({
+          id: tokenId++,
+          text: seg.segment,
+          start: baseOffset + seg.index,
+          end: baseOffset + seg.index + seg.segment.length,
+          isChinese: false,
+          isNewline: false,
+          isWordLike: Boolean(seg.isWordLike),
+        });
+        continue;
+      }
+
+      const pieces = refineChineseSegment(seg.segment, hasDictEntry);
+      let pieceOffset = baseOffset + seg.index;
+      for (const piece of pieces) {
+        tokens.push({
+          id: tokenId++,
+          text: piece,
+          start: pieceOffset,
+          end: pieceOffset + piece.length,
+          isChinese: true,
+          isNewline: false,
+          isWordLike: true,
+        });
+        pieceOffset += piece.length;
+      }
+    }
+  };
+
   // Split by newlines first so paragraphs are preserved cleanly
   const lines = text.split("\n");
   let cursor = 0;
-
-  const segmenter = getSegmenter();
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
@@ -279,18 +346,7 @@ export function tokenize(text: string, customWords?: Set<string>): TextToken[] {
 
     if (line.length > 0) {
       if (multiCharCustom.size === 0) {
-        for (const seg of segmenter.segment(line)) {
-          const isZh = containsChinese(seg.segment);
-          tokens.push({
-            id: tokenId++,
-            text: seg.segment,
-            start: lineStart + seg.index,
-            end: lineStart + seg.index + seg.segment.length,
-            isChinese: isZh,
-            isNewline: false,
-            isWordLike: Boolean(seg.isWordLike) || isZh,
-          });
-        }
+        pushSegmentedChunk(line, lineStart);
       } else {
         // Hybrid pass: find non-overlapping custom multi-char matches, segment gaps
         let pos = 0;
@@ -298,19 +354,7 @@ export function tokenize(text: string, customWords?: Set<string>): TextToken[] {
 
         const flushGap = (gapEnd: number) => {
           if (gapEnd <= gapStart) return;
-          const gapText = line.slice(gapStart, gapEnd);
-          for (const seg of segmenter.segment(gapText)) {
-            const isZh = containsChinese(seg.segment);
-            tokens.push({
-              id: tokenId++,
-              text: seg.segment,
-              start: lineStart + gapStart + seg.index,
-              end: lineStart + gapStart + seg.index + seg.segment.length,
-              isChinese: isZh,
-              isNewline: false,
-              isWordLike: Boolean(seg.isWordLike) || isZh,
-            });
-          }
+          pushSegmentedChunk(line.slice(gapStart, gapEnd), lineStart + gapStart);
         };
 
         while (pos < line.length) {

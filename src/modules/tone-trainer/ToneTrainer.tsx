@@ -16,6 +16,7 @@ import {
   ArrowRight,
   CheckCircle2,
   RotateCcw,
+  SkipForward,
   Volume2,
   XCircle,
 } from "lucide-react";
@@ -108,14 +109,9 @@ export function ToneTrainer() {
     }
   }, []);
 
-  const playCurrentAudio = useCallback(() => {
+  const playAudioUrl = useCallback((url: string, fallbackWord?: string) => {
     if (typeof window === "undefined") return;
     setAudioNote(null);
-
-    const url =
-      mode === "pairs"
-        ? getHskAudioUrl(pairItem.word)
-        : getSyllableAudioUrl(singleItem.base, singleItem.tone);
 
     if (audioRef.current) {
       audioRef.current.pause();
@@ -128,22 +124,34 @@ export function ToneTrainer() {
     audio.onended = () => setPlaying(false);
     audio.onerror = () => {
       setPlaying(false);
-      // Graceful fallback to browser speech synthesis if CDN is unreachable
-      if ("speechSynthesis" in window && mode === "pairs") {
-        setAudioNote("Audio CDN indisponible — bascule sur synthèse vocale.");
-        const utt = new SpeechSynthesisUtterance(pairItem.word);
+      // Graceful fallback to browser speech synthesis if audio file fails to load
+      if ("speechSynthesis" in window && fallbackWord) {
+        setAudioNote(
+          "Audio natif indisponible — bascule sur synthèse vocale (ou clique sur Passer)."
+        );
+        const utt = new SpeechSynthesisUtterance(fallbackWord);
         utt.lang = "zh-CN";
         utt.rate = 0.85;
         window.speechSynthesis.speak(utt);
       } else {
-        setAudioNote("Impossible de charger l'audio. Vérifie ta connexion.");
+        setAudioNote(
+          "Impossible de charger l'audio. Tu peux cliquer sur Passer."
+        );
       }
     };
 
     void audio.play().catch(() => {
       setPlaying(false);
     });
-  }, [mode, pairItem, singleItem]);
+  }, []);
+
+  const playCurrentAudio = useCallback(() => {
+    const url =
+      mode === "pairs"
+        ? getHskAudioUrl(pairItem.word)
+        : getSyllableAudioUrl(singleItem.base, singleItem.tone);
+    playAudioUrl(url, mode === "pairs" ? pairItem.word : undefined);
+  }, [mode, pairItem, singleItem, playAudioUrl]);
 
   const submitPairAnswer = useCallback(
     (t1: MandarinTone, t2: MandarinTone) => {
@@ -223,30 +231,18 @@ export function ToneTrainer() {
       const next = pickWeightedPair(stats, pairItem.word);
       setPairItem(next);
       window.setTimeout(() => {
-        const audio = new Audio(getHskAudioUrl(next.word));
-        audioRef.current?.pause();
-        audioRef.current = audio;
-        setPlaying(true);
-        audio.onended = () => setPlaying(false);
-        audio.onerror = () => setPlaying(false);
-        void audio.play().catch(() => setPlaying(false));
+        playAudioUrl(getHskAudioUrl(next.word), next.word);
       }, 60);
     } else {
       const next = pickRandomSingle(singleItem);
       setSingleItem(next);
       window.setTimeout(() => {
-        const audio = new Audio(getSyllableAudioUrl(next.base, next.tone));
-        audioRef.current?.pause();
-        audioRef.current = audio;
-        setPlaying(true);
-        audio.onended = () => setPlaying(false);
-        audio.onerror = () => setPlaying(false);
-        void audio.play().catch(() => setPlaying(false));
+        playAudioUrl(getSyllableAudioUrl(next.base, next.tone));
       }, 60);
     }
-  }, [mode, stats, pairItem.word, singleItem]);
+  }, [mode, stats, pairItem.word, singleItem, playAudioUrl]);
 
-  // Keyboard shortcuts: 1-4 pick tone, Space/r replay, Enter next, Backspace undo first tone
+  // Keyboard shortcuts: 1-4 pick tone, Space/r replay, Enter next, n skip, Backspace undo first tone
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -272,6 +268,12 @@ export function ToneTrainer() {
       if (e.key === "r" || e.key === "R") {
         e.preventDefault();
         playCurrentAudio();
+        return;
+      }
+
+      if ((e.key === "n" || e.key === "N") && !revealed) {
+        e.preventDefault();
+        handleNext();
         return;
       }
 
@@ -467,6 +469,20 @@ export function ToneTrainer() {
               </button>
             ))}
           </div>
+
+          {!revealed && (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={handleNext}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-muted transition hover:bg-surface-muted hover:text-foreground"
+                title="Passer cet audio sans compter d'erreur (touche N)"
+              >
+                <SkipForward className="size-3.5" aria-hidden="true" />
+                <span>Passer (N)</span>
+              </button>
+            </div>
+          )}
 
           {/* Revealed Answer Feedback */}
           {revealed && (

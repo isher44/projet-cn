@@ -5,15 +5,23 @@ import { usePathname } from "next/navigation";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
 import { BookOpen, Headphones, Layers, LogOut } from "lucide-react";
-import { ReactNode, useMemo } from "react";
+import { ReactNode, useMemo, useState } from "react";
 import { api } from "../../convex/_generated/api";
 
 const CJK_CHAR_REGEX = /\p{Script=Han}/gu;
+
+function getLocalDayStartMs(): number {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { signOut } = useAuthActions();
   const terms = useQuery(api.terms.listMine);
+  const [dayStartMs] = useState(() => getLocalDayStartMs());
+  const srsSummary = useQuery(api.srs.getQueueSummary, { dayStartMs });
 
   const vocabStats = useMemo(() => {
     if (!terms) return { knownWords: 0, learningWords: 0, uniqueHanzi: 0 };
@@ -36,9 +44,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     return { knownWords, learningWords, uniqueHanzi: hanziSet.size };
   }, [terms]);
 
+  const dueCount = srsSummary?.dueNowCount ?? 0;
+
   const navItems = [
-    { href: "/", label: "Lecteur", icon: BookOpen },
-    { href: "/tones", label: "Tone Trainer", icon: Headphones },
+    { href: "/", label: "Lecteur", icon: BookOpen, badge: 0 },
+    { href: "/srs", label: "SRS", icon: Layers, badge: dueCount },
+    { href: "/tones", label: "Tone Trainer", icon: Headphones, badge: 0 },
   ];
 
   return (
@@ -80,17 +91,20 @@ export function AppShell({ children }: { children: ReactNode }) {
                   >
                     <Icon className="size-4" aria-hidden="true" />
                     <span>{item.label}</span>
+                    {item.badge > 0 && (
+                      <span
+                        className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                          active
+                            ? "bg-white/20 text-white dark:bg-sky-400/25 dark:text-sky-100"
+                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
                   </Link>
                 );
               })}
-
-              <span
-                className="hidden sm:inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-xs text-muted/70 select-none"
-                title="Disponible au Sprint 2"
-              >
-                <Layers className="size-3.5" aria-hidden="true" />
-                <span>SRS (Sprint 2)</span>
-              </span>
             </nav>
           </div>
 

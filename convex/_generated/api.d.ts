@@ -11,6 +11,7 @@
 import type * as auth from "../auth.js";
 import type * as documents from "../documents.js";
 import type * as settings from "../settings.js";
+import type * as srs from "../srs.js";
 import type * as terms from "../terms.js";
 import type * as users from "../users.js";
 
@@ -24,6 +25,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   documents: typeof documents;
   settings: typeof settings;
+  srs: typeof srs;
   terms: typeof terms;
   users: typeof users;
 }>;
